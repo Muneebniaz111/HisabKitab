@@ -8,10 +8,17 @@
 --
 -- Enum columns are cast through text because each schema has its own copy
 -- of the enum types. When a migration adds a column or table, add it here.
+--
+-- Only columns production already has are copied, so anything that exists
+-- on staging alone is reset by a refresh: pending bank emails are cleared,
+-- accounts lose their last-4-digits, and the Gmail token has to be created
+-- again in staging's Settings. Once the bank-email migration is live on
+-- production, add those columns (and pending_transactions) to the copies.
 
 BEGIN;
 
-TRUNCATE
+TRUNCATE TABLE
+  "hisabkitab_stg"."pending_transactions",
   "hisabkitab_stg"."audit_logs",
   "hisabkitab_stg"."quotes",
   "hisabkitab_stg"."saving_transactions",

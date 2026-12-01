@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
   ArrowLeftRight,
+  Inbox,
   Wallet,
   PiggyBank,
   Sparkles,
@@ -23,6 +24,7 @@ import { cn } from "@/lib/utils";
 const NAV = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/transactions", label: "Transactions", icon: ArrowLeftRight },
+  { href: "/review", label: "Review", icon: Inbox },
   { href: "/accounts", label: "Accounts", icon: Wallet },
   { href: "/savings", label: "Savings", icon: PiggyBank },
   { href: "/smartspend", label: "SmartSpend", icon: Sparkles },
@@ -32,19 +34,23 @@ const NAV = [
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 
-// Whether this deployment runs on the staging copy of the data — shown
-// next to the brand so staging is never mistaken for the real ledger.
-const StagingContext = React.createContext(false);
+// What the app layout knows and every part of the sidebar shows: whether
+// this deployment runs on the staging copy of the data (so staging is never
+// mistaken for the real ledger), and how many bank emails await review.
+const ShellContext = React.createContext({ staging: false, pendingCount: 0 });
 
 function Brand() {
-  const staging = React.useContext(StagingContext);
+  const { staging } = React.useContext(ShellContext);
   return (
     <span className="flex items-center gap-2 min-w-0">
       <BookOpenText className="size-5 text-accent shrink-0" strokeWidth={1.75} />
       <span className="font-display italic text-lg truncate">Hisab-Kitab</span>
       {staging && (
-        <span className="shrink-0 rounded-sm border border-accent px-1 text-[10px] font-semibold uppercase tracking-wide text-accent">
-          Staging
+        <span
+          title="Staging — a separate copy of the data"
+          className="shrink-0 rounded-sm border border-accent px-1 text-[10px] font-semibold uppercase tracking-wide text-accent"
+        >
+          Stg
         </span>
       )}
     </span>
@@ -53,6 +59,7 @@ function Brand() {
 
 function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
+  const { pendingCount } = React.useContext(ShellContext);
 
   return (
     <nav className="flex-1 py-6">
@@ -70,6 +77,11 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
           >
             <Icon className="size-[17px]" strokeWidth={1.75} />
             {label}
+            {href === "/review" && pendingCount > 0 && (
+              <span className="ml-auto rounded-full bg-accent px-1.5 text-[11px] leading-5 text-paper">
+                {pendingCount}
+              </span>
+            )}
             <span
               className={cn(
                 "absolute left-5 right-5 -bottom-px h-px bg-accent origin-left transition-transform",
@@ -86,14 +98,17 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
 export function Sidebar({
   userEmail,
   staging = false,
+  pendingCount = 0,
 }: {
   userEmail: string | null | undefined;
   staging?: boolean;
+  pendingCount?: number;
 }) {
   const [open, setOpen] = React.useState(false);
+  const shell = React.useMemo(() => ({ staging, pendingCount }), [staging, pendingCount]);
 
   return (
-    <StagingContext.Provider value={staging}>
+    <ShellContext.Provider value={shell}>
       {/* Desktop rail — narrower than a typical dashboard sidebar on purpose. */}
       <aside className="hidden lg:flex w-52 shrink-0 border-r border-rule flex-col">
         <div className="h-16 flex items-center px-5 border-b border-rule">
@@ -142,6 +157,6 @@ export function Sidebar({
           </div>
         </div>
       )}
-    </StagingContext.Provider>
+    </ShellContext.Provider>
   );
 }

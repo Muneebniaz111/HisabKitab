@@ -71,7 +71,9 @@ function withRefreshedCookies(redirect: NextResponse, source: NextResponse): Nex
 
 export const config = {
   matcher: [
-    // Every route except static assets and the root redirect handler.
-    "/((?!_next/static|_next/image|favicon.ico|api/cron).*)",
+    // Every route except static assets and the two endpoints called without
+    // a session: the cron (CRON_SECRET) and the bank-email webhook (the
+    // user's inbound token) — each checks its own credential.
+    "/((?!_next/static|_next/image|favicon.ico|api/cron|api/inbound/email).*)",
   ],
 };

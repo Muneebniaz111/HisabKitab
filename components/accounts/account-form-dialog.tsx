@@ -10,6 +10,7 @@ import { Dialog, DialogTrigger, DialogContent, DialogHeader, DialogTitle } from 
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
 import { ACCOUNT_TYPES, ACCOUNT_TYPE_LABELS } from "@/lib/validations/account";
 import { MAX_AMOUNT } from "@/lib/validations/money";
+import { apiErrorMessage } from "@/lib/utils";
 
 type AccountType = (typeof ACCOUNT_TYPES)[number];
 
@@ -17,7 +18,7 @@ type Props =
   | { mode: "create" }
   | {
       mode: "edit";
-      account: { id: string; name: string; type: AccountType };
+      account: { id: string; name: string; type: AccountType; lastFourDigits: string | null };
     };
 
 export function AccountFormDialog(props: Props) {
@@ -28,6 +29,9 @@ export function AccountFormDialog(props: Props) {
     props.mode === "edit" ? props.account.type : "BANK"
   );
   const [openingBalance, setOpeningBalance] = React.useState("0");
+  const [lastFourDigits, setLastFourDigits] = React.useState(
+    props.mode === "edit" ? props.account.lastFourDigits ?? "" : ""
+  );
   const [error, setError] = React.useState<string | null>(null);
   const [submitting, setSubmitting] = React.useState(false);
 
@@ -42,17 +46,17 @@ export function AccountFormDialog(props: Props) {
           ? await fetch("/api/accounts", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ name, type, openingBalance }),
+              body: JSON.stringify({ name, type, openingBalance, lastFourDigits }),
             })
           : await fetch(`/api/accounts/${props.account.id}`, {
               method: "PATCH",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ name, type }),
+              body: JSON.stringify({ name, type, lastFourDigits }),
             });
 
       if (!res.ok) {
         const body = await res.json().catch(() => null);
-        setError(body?.error?.fieldErrors ? "Please check the fields below." : "Something went wrong. Try again.");
+        setError(apiErrorMessage(body, "Something went wrong. Try again."));
         return;
       }
 
@@ -61,6 +65,7 @@ export function AccountFormDialog(props: Props) {
         setName("");
         setOpeningBalance("0");
         setType("BANK");
+        setLastFourDigits("");
       }
       router.refresh();
     } catch {
@@ -134,6 +139,23 @@ export function AccountFormDialog(props: Props) {
               />
             </div>
           )}
+
+          <div className="space-y-1.5">
+            <Label htmlFor="lastFourDigits">Last 4 digits (optional)</Label>
+            <Input
+              id="lastFourDigits"
+              inputMode="numeric"
+              maxLength={4}
+              pattern="\d{4}"
+              value={lastFourDigits}
+              onChange={(e) => setLastFourDigits(e.target.value.replace(/\D/g, ""))}
+              placeholder="4321"
+            />
+            <p className="text-xs text-ink-muted">
+              Of the account, card or wallet number, as your bank&apos;s alert emails show it — used to
+              match those emails to this account.
+            </p>
+          </div>
 
           {props.mode === "edit" && (
             <p className="text-xs text-ink-muted">

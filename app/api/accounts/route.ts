@@ -24,12 +24,12 @@ export const POST = withAudit("account.create", async (request: Request) => {
     return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
   }
 
-  const { name, type, openingBalance } = parsed.data;
+  const { name, type, openingBalance, lastFourDigits } = parsed.data;
 
   // currentBalance starts equal to openingBalance; it only ever moves via
   // transaction/transfer creation from here on (see Phase 3).
   const account = await db.account.create({
-    data: { userId, name, type, openingBalance, currentBalance: openingBalance },
+    data: { userId, name, type, openingBalance, currentBalance: openingBalance, lastFourDigits },
   });
 
   return NextResponse.json(account, { status: 201 });

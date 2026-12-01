@@ -17,6 +17,7 @@ export type AccountRow = {
   openingBalance: number;
   currentBalance: number;
   isArchived: boolean;
+  lastFourDigits: string | null;
 };
 
 const TYPE_ICON = {
@@ -108,7 +109,10 @@ function AccountRowItem({ account }: { account: AccountRow }) {
         <Icon className="size-[18px] text-ink-muted shrink-0" strokeWidth={1.75} />
         <div className="min-w-0">
           <p className="text-sm truncate">{account.name}</p>
-          <p className="text-xs text-ink-muted">{ACCOUNT_TYPE_LABELS[account.type]}</p>
+          <p className="text-xs text-ink-muted">
+            {ACCOUNT_TYPE_LABELS[account.type]}
+            {account.lastFourDigits && ` · ••${account.lastFourDigits}`}
+          </p>
         </div>
       </div>
 

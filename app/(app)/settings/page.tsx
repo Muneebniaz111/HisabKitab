@@ -5,6 +5,7 @@ import { getCurrentUser, getCurrentUserId } from "@/lib/session";
 import { getAccounts } from "@/lib/accounts";
 import { ensureDefaultCategories } from "@/lib/categories";
 import { CategoryManager } from "@/components/settings/category-manager";
+import { InboundEmailSetup } from "@/components/settings/inbound-email-setup";
 import { RecurringFormDialog } from "@/components/recurring/recurring-form-dialog";
 import { RecurringList, type RecurringRow } from "@/components/recurring/recurring-list";
 import { Wallet } from "lucide-react";
@@ -17,6 +18,9 @@ export default async function SettingsPage() {
   await ensureDefaultCategories(userId);
 
   const user = await getCurrentUser();
+  const inboundConnected = !!(
+    await db.user.findUnique({ where: { id: userId }, select: { inboundTokenHash: true } })
+  )?.inboundTokenHash;
 
   const [accounts, categories, recurringRules]: [AccountRecord[], CategoryRecord[], RecurringWithRelations[]] =
     await Promise.all([
@@ -88,6 +92,12 @@ export default async function SettingsPage() {
             </span>
             <span className="text-xs text-ink-muted shrink-0">{accounts.length} active</span>
           </Link>
+        </section>
+
+        {/* Bank email import */}
+        <section>
+          <p className="text-xs uppercase tracking-[0.14em] text-ink-muted mb-3">Bank Email Import</p>
+          <InboundEmailSetup connected={inboundConnected} />
         </section>
 
         {/* Categories */}

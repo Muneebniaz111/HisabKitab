@@ -19,6 +19,7 @@ export default async function AccountsPage() {
     openingBalance: a.openingBalance,
     currentBalance: a.currentBalance,
     isArchived: a.isArchived,
+    lastFourDigits: a.lastFourDigits,
   }));
 
   return (

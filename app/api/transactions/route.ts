@@ -7,6 +7,7 @@ import { decrementBalanceOrThrow, InsufficientFundsError, type PrismaTx } from "
 import { notifyIncomeAdded, notifyExpenseAdded, notifyTransferMade } from "@/lib/email/notify";
 import { formatDate } from "@/lib/dates";
 import { withAudit } from "@/lib/with-audit";
+import { postIncomeOrExpense } from "@/lib/post-transaction";
 
 export async function GET(request: Request) {
   const userId = await getCurrentUserId();
@@ -112,31 +113,9 @@ export const POST = withAudit((body) => (body?.type === "TRANSFER" ? "transfer.c
   }
 
   try {
-    const transaction = await db.$transaction(async (tx: PrismaTx) => {
-      if (input.type === "EXPENSE") {
-        // Guarded, atomic decrement — see lib/balance-guard.ts. INCOME
-        // never risks going negative, so it takes the plain increment path.
-        await decrementBalanceOrThrow(tx, input.accountId, account.name, input.amount);
-      } else {
-        await tx.account.update({
-          where: { id: input.accountId },
-          data: { currentBalance: { increment: input.amount } },
-        });
-      }
-
-      return tx.transaction.create({
-        data: {
-          userId,
-          type: input.type,
-          amount: input.amount,
-          date: input.date,
-          description: input.description,
-          notes: input.notes,
-          accountId: input.accountId,
-          categoryId: input.categoryId,
-        },
-      });
-    });
+    const transaction = await db.$transaction((tx: PrismaTx) =>
+      postIncomeOrExpense(tx, { ...input, userId, accountName: account.name })
+    );
 
     const notifyDetails = {
       description: input.description ?? "",

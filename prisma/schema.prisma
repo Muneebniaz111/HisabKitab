@@ -23,10 +23,15 @@ model User {
   // cron run — or the dashboard's lazy fallback — only sends once every
   // 7 days rather than once per run.
   lastSavingsReminderAt DateTime?
+  // SHA-256 of the token the user's Gmail script sends to
+  // /api/inbound/email. Only the hash is stored; the token itself is shown
+  // once, when it is generated in Settings.
+  inboundTokenHash String? @unique
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   accounts              Account[]
+  pendingTransactions   PendingTransaction[]
   categories            Category[]
   transactions          Transaction[]
   savings               Saving[]
@@ -56,9 +61,14 @@ model Account {
   openingBalance Decimal     @default(0) @db.Decimal(14, 2)
   currentBalance Decimal     @default(0) @db.Decimal(14, 2)
   isArchived     Boolean     @default(false)
+  // Last 4 digits of the bank account / card / wallet number, as they
+  // appear in the bank's alert emails — how an incoming email is matched
+  // to this account (lib/inbound/parse-email.ts).
+  lastFourDigits String?
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
 
+  pendingTransactions   PendingTransaction[]
   transactions          Transaction[]           @relation("AccountTransactions")
   transfersOut          Transaction[]           @relation("TransferFromAccount")
   transfersIn           Transaction[]           @relation("TransferToAccount")
@@ -130,13 +140,79 @@ model Transaction {
   recurringId String?
   recurring   RecurringTransaction? @relation(fields: [recurringId], references: [id])
 
+  // EMAIL when it came from a bank alert email. externalId is that email's
+  // id — set on approval, or when the user says an email is the same as a
+  // transaction they had already added by hand — so one email can never
+  // produce two transactions.
+  source     TransactionSource @default(MANUAL)
+  externalId String?
+
+  pendingTransactions PendingTransaction[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@unique([userId, externalId])
   @@index([userId, date])
   @@index([accountId])
   @@index([categoryId])
   @@map("transactions")
+}
+
+enum TransactionSource {
+  MANUAL
+  EMAIL
+}
+
+// ─────────────────────────────────────────────
+// Pending transactions — parsed from bank alert emails
+// ─────────────────────────────────────────────
+
+enum PendingStatus {
+  PENDING
+  // Posted to the ledger as a new transaction.
+  APPROVED
+  // The user had already added it by hand; linked to that transaction.
+  LINKED
+  REJECTED
+}
+
+// A bank alert email waiting for the user to add a category and approve
+// it. Kept out of `transactions` on purpose: nothing here touches a
+// balance or shows in a report until it is approved (app/api/pending).
+model PendingTransaction {
+  id     String @id @default(uuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // The email's id (Gmail message id) — a re-sent email is ignored.
+  externalId String
+  status     PendingStatus @default(PENDING)
+
+  // What the parser read from the email. The user can correct any of it
+  // when approving. INCOME or EXPENSE only.
+  type        TransactionType
+  amount      Decimal         @db.Decimal(14, 2)
+  date        DateTime
+  description String?
+  accountId   String?
+  account     Account?        @relation(fields: [accountId], references: [id], onDelete: SetNull)
+
+  // Shown on the review screen so the user can see what the email said.
+  sender  String
+  subject String
+  snippet String
+
+  // The transaction this became (APPROVED) or was matched to (LINKED).
+  transactionId String?
+  transaction   Transaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, externalId])
+  @@index([userId, status])
+  @@map("pending_transactions")
 }
 
 // ─────────────────────────────────────────────
