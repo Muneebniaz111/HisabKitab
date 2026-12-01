@@ -32,11 +32,21 @@ const NAV = [
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 
+// Whether this deployment runs on the staging copy of the data — shown
+// next to the brand so staging is never mistaken for the real ledger.
+const StagingContext = React.createContext(false);
+
 function Brand() {
+  const staging = React.useContext(StagingContext);
   return (
     <span className="flex items-center gap-2 min-w-0">
       <BookOpenText className="size-5 text-accent shrink-0" strokeWidth={1.75} />
       <span className="font-display italic text-lg truncate">Hisab-Kitab</span>
+      {staging && (
+        <span className="shrink-0 rounded-sm border border-accent px-1 text-[10px] font-semibold uppercase tracking-wide text-accent">
+          Staging
+        </span>
+      )}
     </span>
   );
 }
@@ -73,11 +83,17 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   );
 }
 
-export function Sidebar({ userEmail }: { userEmail: string | null | undefined }) {
+export function Sidebar({
+  userEmail,
+  staging = false,
+}: {
+  userEmail: string | null | undefined;
+  staging?: boolean;
+}) {
   const [open, setOpen] = React.useState(false);
 
   return (
-    <>
+    <StagingContext.Provider value={staging}>
       {/* Desktop rail — narrower than a typical dashboard sidebar on purpose. */}
       <aside className="hidden lg:flex w-52 shrink-0 border-r border-rule flex-col">
         <div className="h-16 flex items-center px-5 border-b border-rule">
@@ -126,6 +142,6 @@ export function Sidebar({ userEmail }: { userEmail: string | null | undefined })
           </div>
         </div>
       )}
-    </>
+    </StagingContext.Provider>
   );
 }

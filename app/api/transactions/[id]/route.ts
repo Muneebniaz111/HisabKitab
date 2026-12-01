@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { db } from "@/lib/db";
+import { db, table } from "@/lib/db";
 import { getCurrentUserId } from "@/lib/session";
 import { createTransactionSchema } from "@/lib/validations/transaction";
 import { transactionEffects, negateDeltas } from "@/lib/calculations";
@@ -15,7 +15,7 @@ class TransactionNotFoundError extends Error {}
 // commit and then sees its result — otherwise both would reverse the same
 // old amount and the account balance would drift.
 async function lockOwnedTransaction(tx: PrismaTx, id: string, userId: string): Promise<TransactionRecord> {
-  await tx.$queryRaw`SELECT id FROM transactions WHERE id = ${id} FOR UPDATE`;
+  await tx.$queryRaw`SELECT id FROM ${table("transactions")} WHERE id = ${id} FOR UPDATE`;
   const transaction = await tx.transaction.findUnique({ where: { id } });
   if (!transaction || transaction.userId !== userId) throw new TransactionNotFoundError();
   return { ...transaction, amount: transaction.amount.toNumber() };

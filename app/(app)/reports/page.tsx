@@ -1,5 +1,5 @@
 import { PageHeader } from "@/components/page-header";
-import { db } from "@/lib/db";
+import { db, table } from "@/lib/db";
 import { getCurrentUserId } from "@/lib/session";
 import { getAccounts } from "@/lib/accounts";
 import { monthRange, recentMonths } from "@/lib/date-range";
@@ -119,7 +119,7 @@ async function TrendsView({ userId }: { userId: string }) {
   // One grouped query for all months instead of two aggregates per month.
   const totals = await db.$queryRaw<{ month: Date; type: "INCOME" | "EXPENSE"; total: number }[]>`
     SELECT date_trunc('month', "date") AS month, "type"::text AS type, SUM("amount")::float8 AS total
-    FROM "transactions"
+    FROM ${table("transactions")}
     WHERE "userId" = ${userId} AND "type" IN ('INCOME', 'EXPENSE')
       AND "date" >= ${months[0].start} AND "date" < ${months[months.length - 1].end}
     GROUP BY 1, 2`;

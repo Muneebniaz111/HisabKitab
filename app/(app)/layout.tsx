@@ -5,7 +5,7 @@ import { IDLE_TIMEOUT_MS } from "@/lib/idle-session";
 import { HelpButton } from "@/components/help/help-button";
 import { DueRecurringPrompt } from "@/components/recurring/due-recurring-prompt";
 import { findUnpromptedDueRules } from "@/lib/recurring";
-import { db } from "@/lib/db";
+import { db, isStagingDb } from "@/lib/db";
 import { formatDate } from "@/lib/dates";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
@@ -39,7 +39,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             : null
         }
       />
-      <Sidebar userEmail={user?.email} />
+      <Sidebar userEmail={user?.email} staging={isStagingDb()} />
       <main className="flex-1 min-w-0">{children}</main>
       <HelpButton />
     </div>
