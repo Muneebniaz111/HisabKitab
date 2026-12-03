@@ -110,6 +110,28 @@ describe("parseBankEmail — Meezan sentence alerts", () => {
     });
   });
 
+  it("reads a credit, naming the account the money came from", () => {
+    const parsed = parseBankEmail({
+      subject: "",
+      body: [
+        "Dear Customer,",
+        "PKR 10.00 received to your account xxx4321 with the following details:",
+        "Beneficiary Account : OTHERBANK-xxx9876",
+        "Branch : MEEZAN DIGITAL CENTRE",
+        "Transaction Date : 03-Dec-2026",
+        "Transaction Time : 10:53",
+        "For Any Inquiry, Please do not hesitate to contact us at 111-111-111",
+      ].join("\n"),
+    });
+    expect(parsed).toEqual({
+      type: "INCOME",
+      amount: 10,
+      description: "OTHERBANK-xxx9876",
+      accountDigits: ["4321", "9876"],
+      reference: null,
+    });
+  });
+
   it("reads a beneficiary given as an account, even with no subject", () => {
     const parsed = parseBankEmail({ subject: "", body: meezan("Beneficiary Account: : SARA AHMED EASYPAISA-TELENOR-xxxBANK") });
     expect(parsed).toMatchObject({ type: "EXPENSE", amount: 3500, description: "SARA AHMED EASYPAISA-TELENOR-xxxBANK" });
@@ -181,6 +203,13 @@ describe("matchAccount", () => {
 
   it("matches on the saved last four digits", () => {
     expect(matchAccount(accounts, { accountDigits: ["9999", "4321"], sender: "alerts@bank.com", subject: "Alert" })).toBe("meezan");
+  });
+
+  it("prefers the first account mentioned when the email names two of the user's", () => {
+    const own = [...accounts, { id: "other", name: "Other Bank", lastFourDigits: "9876" }];
+    const email = { sender: "alerts@bank.com", subject: "" };
+    expect(matchAccount(own, { ...email, accountDigits: ["4321", "9876"] })).toBe("meezan");
+    expect(matchAccount(own, { ...email, accountDigits: ["9876", "4321"] })).toBe("other");
   });
 
   it("falls back to the account name in the sender or subject", () => {

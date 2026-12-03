@@ -54,7 +54,12 @@ const NOT_THE_AMOUNT = /(?:balance|bal\.?|limit|available|tax|charges?|fee)[^\d]
 // Labels whose value names the other party, most specific first.
 const PARTY_LABELS = {
   EXPENSE: [/Beneficiary(?:\s+Account)?(?:\s+(?:Title|Name))?/, /Merchant(?:\s+Name)?/, /Paid\s+To/],
-  INCOME: [/(?:Sender|Remitter)(?:\s+Account)?(?:\s+(?:Title|Name))?/, /Received\s+From/],
+  // Meezan labels the other side "Beneficiary Account" on credits too.
+  INCOME: [
+    /(?:Sender|Remitter)(?:\s+Account)?(?:\s+(?:Title|Name))?/,
+    /Received\s+From/,
+    /Beneficiary(?:\s+Account)?(?:\s+(?:Title|Name))?/,
+  ],
 };
 const PARTY_LEAD = {
   EXPENSE: /\b(?:paid\s+to|sent\s+to|transfer(?:red)?\s+to|payment\s+to|purchase\s+at|spent\s+at|to|at)\s+/gi,
@@ -184,14 +189,21 @@ type MatchableAccount = { id: string; name: string; lastFourDigits: string | nul
  * email mentions, else the only one whose name appears in the sender or
  * subject ("Meezan Bank" ↔ alerts@meezanbank.com). Null when it's unclear —
  * the user picks the account on the review screen.
+ *
+ * An alert for a transfer between the user's own accounts mentions both
+ * ("received to your account xxx1111 … Beneficiary Account : BANK-xxx2222").
+ * The alert's own account is always named first, so the digits are tried in
+ * the order they appear.
  */
 export function matchAccount(
   accounts: MatchableAccount[],
   email: { accountDigits: string[]; sender: string; subject: string }
 ): string | null {
-  const byDigits = accounts.filter((a) => a.lastFourDigits && email.accountDigits.includes(a.lastFourDigits));
-  if (byDigits.length === 1) return byDigits[0].id;
-  if (byDigits.length > 1) return null;
+  for (const digits of email.accountDigits) {
+    const owners = accounts.filter((a) => a.lastFourDigits === digits);
+    if (owners.length === 1) return owners[0].id;
+    if (owners.length > 1) return null;
+  }
 
   const haystack = `${email.sender} ${email.subject}`.toLowerCase().replace(/[^a-z0-9]/g, "");
   const byName = accounts.filter((a) => {
