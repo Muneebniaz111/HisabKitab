@@ -11,7 +11,13 @@ describe("parseBankEmail", () => {
       subject: "Transaction Alert",
       body: "Dear Customer, PKR 2,450.00 has been debited from your A/C ****4321 at FOODPANDA KARACHI on 01-Dec-2026. Available balance is PKR 18,200.50.",
     });
-    expect(parsed).toEqual({ type: "EXPENSE", amount: 2450, description: "FOODPANDA KARACHI", accountDigits: ["4321"] });
+    expect(parsed).toEqual({
+      type: "EXPENSE",
+      amount: 2450,
+      description: "FOODPANDA KARACHI",
+      accountDigits: ["4321"],
+      reference: null,
+    });
   });
 
   it("reads a credit alert", () => {
@@ -19,7 +25,13 @@ describe("parseBankEmail", () => {
       subject: "Funds received",
       body: "Rs. 85,000 has been credited to your account XXXX-XXXX-7788 from ACME PVT LTD via IBFT.",
     });
-    expect(parsed).toEqual({ type: "INCOME", amount: 85000, description: "ACME PVT LTD", accountDigits: ["7788"] });
+    expect(parsed).toEqual({
+      type: "INCOME",
+      amount: 85000,
+      description: "ACME PVT LTD",
+      accountDigits: ["7788"],
+      reference: null,
+    });
   });
 
   it("treats a transfer debited from the user and credited to someone else as an expense", () => {
@@ -67,6 +79,96 @@ describe("parseBankEmail", () => {
     expect(parseBankEmail({ subject: "Alert", body: "Your transaction of PKR 900 was declined." })).toBeNull();
     expect(parseBankEmail({ subject: "Statement", body: "Your e-statement for November is ready." })).toBeNull();
     expect(parseBankEmail({ subject: "Offer", body: "Get a loan of up to PKR 500,000 today." })).toBeNull();
+  });
+});
+
+// The two layouts below follow real alerts from Meezan Bank and Bank
+// Alfalah, with every name, number and reference replaced.
+
+describe("parseBankEmail — Meezan sentence alerts", () => {
+  const meezan = (beneficiary: string) =>
+    [
+      "Dear Customer,",
+      "PKR 3,500.00 sent from your account xxx4321 with the following details:",
+      beneficiary,
+      "Branch : MEEZAN DIGITAL CENTRE",
+      "Transaction Date : 29-Nov-2026",
+      "Transaction Time : 14:26",
+      "Fee: Fee: Rs.0",
+      "For Any Inquiry, Please do not hesitate to contact us at *111-111-111* or",
+      "visit our website: * www.meezanbank.com *",
+    ].join("\n");
+
+  it("reads the beneficiary, not 'contact us'", () => {
+    const parsed = parseBankEmail({ subject: "Debit Transaction Alert", body: meezan("Beneficiary Account Title: : A.KHAN") });
+    expect(parsed).toEqual({
+      type: "EXPENSE",
+      amount: 3500,
+      description: "A.KHAN",
+      accountDigits: ["4321"],
+      reference: null,
+    });
+  });
+
+  it("reads a beneficiary given as an account, even with no subject", () => {
+    const parsed = parseBankEmail({ subject: "", body: meezan("Beneficiary Account: : SARA AHMED EASYPAISA-TELENOR-xxxBANK") });
+    expect(parsed).toMatchObject({ type: "EXPENSE", amount: 3500, description: "SARA AHMED EASYPAISA-TELENOR-xxxBANK" });
+  });
+});
+
+describe("parseBankEmail — Bank Alfalah form alerts", () => {
+  const alfalah = (type: string, tax: string, amount: string, account = "*****4321") => ({
+    subject: "Bank Alfalah | Account Transaction Details | Ref: 1100000001",
+    body: [
+      "New message",
+      "*Transaction Successful*",
+      "Tuesday, December 01, 2026 | 4:49 PM",
+      "Ref# FT26335ABCD1234",
+      "Account Title",
+      "TEST CUSTOMER",
+      "Account/IBAN",
+      account,
+      "Purpose of Payment",
+      "Others",
+      "Transaction Type",
+      type,
+      "Tax/Charges",
+      `PKR ${tax}/-`,
+      "Orbits",
+      "-",
+      "Available Balance",
+      "Type 'AB' & send SMS to 8287",
+      "*Amount*",
+      `*PKR ${amount}/-*`,
+      "Get exclusive updates, exciting offers, and the latest features",
+    ].join("\n"),
+  });
+
+  it("reads a debit", () => {
+    expect(parseBankEmail(alfalah("Debit", "0.0000", "200.00"))).toEqual({
+      type: "EXPENSE",
+      amount: 200,
+      description: null,
+      accountDigits: ["4321"],
+      reference: "1100000001",
+    });
+  });
+
+  it("reads a credit as income despite 'Purpose of Payment' above it", () => {
+    expect(parseBankEmail(alfalah("Credit", "0.0000", "2,000.00"))).toMatchObject({ type: "INCOME", amount: 2000 });
+  });
+
+  it("treats POS and Funds Transfer as money going out", () => {
+    expect(parseBankEmail(alfalah("POS", "0.0000", "1,498.00"))?.type).toBe("EXPENSE");
+    expect(parseBankEmail(alfalah("Funds Transfer", "0.0000", "150.00", "****4321-0******9876"))).toMatchObject({
+      type: "EXPENSE",
+      amount: 150,
+      accountDigits: ["4321", "9876"],
+    });
+  });
+
+  it("takes the Amount line, not a non-zero tax above it", () => {
+    expect(parseBankEmail(alfalah("Funds Transfer", "0.3", "200.00"))?.amount).toBe(200);
   });
 });
 

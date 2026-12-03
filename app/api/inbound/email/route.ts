@@ -46,7 +46,12 @@ export async function POST(request: Request) {
   const reading = parseBankEmail(email);
   if (!reading) return NextResponse.json({ status: "ignored" });
 
-  const key = { userId: user.id, externalId: email.messageId };
+  // Banks sometimes send one alert as two emails. Keyed on the bank's own
+  // reference (scoped to the sending domain) when there is one, the second
+  // copy is a duplicate; without a reference the email's id has to do.
+  const domain = /@([\w.-]+)/.exec(email.from)?.[1].toLowerCase() ?? "ref";
+  const externalId = reading.reference ? `${domain}:${reading.reference}` : email.messageId;
+  const key = { userId: user.id, externalId };
   if (await db.pendingTransaction.findUnique({ where: { userId_externalId: key }, select: { id: true } })) {
     return NextResponse.json({ status: "duplicate" });
   }

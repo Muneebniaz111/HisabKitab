@@ -6,6 +6,12 @@ import { MAX_AMOUNT } from "@/lib/validations/money";
 // deliberately cautious: anything it gets wrong is corrected by the user on
 // the review screen before a balance is touched, and anything it can't read
 // is ignored rather than guessed.
+//
+// Two layouts are handled. Sentence alerts ("PKR 500 sent from your account
+// xxx1234 …", Meezan) are read by keyword. Form alerts list a label and its
+// value, on one line or two ("Transaction Type" / "Debit", Bank Alfalah);
+// there the labelled value wins, because the surrounding labels are full of
+// misleading words — "Purpose of Payment", "Tax/Charges PKR 0.30".
 
 export type ParsedEmail = {
   type: "INCOME" | "EXPENSE";
@@ -14,6 +20,12 @@ export type ParsedEmail = {
   description: string | null;
   /** Every 4-digit account / card / wallet ending the email mentions. */
   accountDigits: string[];
+  /**
+   * The bank's own reference for the transaction, when the email carries
+   * one. Banks sometimes send the same alert twice as two separate emails;
+   * the reference is what shows they are one transaction.
+   */
+  reference: string | null;
 };
 
 // OTPs and failed attempts mention an amount but move no money.
@@ -36,15 +48,22 @@ const TYPE_WORDS: { pattern: RegExp; type: ParsedEmail["type"] }[][] = [
 
 const NUMBER = String.raw`(\d[\d,]*(?:\.\d{1,2})?)`;
 const AMOUNT = new RegExp(String.raw`(?:\bPKR|\bRs\.?|\bRupees)\s*:?\s*${NUMBER}|${NUMBER}\s*(?:PKR\b|Rs\b|\/-)`, "gi");
-// An amount right after one of these is a balance or a limit, not the transaction.
-const NOT_THE_AMOUNT = /(?:balance|bal\.?|limit|available)[^\d]{0,15}$/i;
+// An amount right after one of these is a balance, a limit or a fee, not the transaction.
+const NOT_THE_AMOUNT = /(?:balance|bal\.?|limit|available|tax|charges?|fee)[^\d]{0,15}$/i;
 
+// Labels whose value names the other party, most specific first.
+const PARTY_LABELS = {
+  EXPENSE: [/Beneficiary(?:\s+Account)?(?:\s+(?:Title|Name))?/, /Merchant(?:\s+Name)?/, /Paid\s+To/],
+  INCOME: [/(?:Sender|Remitter)(?:\s+Account)?(?:\s+(?:Title|Name))?/, /Received\s+From/],
+};
 const PARTY_LEAD = {
   EXPENSE: /\b(?:paid\s+to|sent\s+to|transfer(?:red)?\s+to|payment\s+to|purchase\s+at|spent\s+at|to|at)\s+/gi,
   INCOME: /\b(?:received\s+from|from)\s+/gi,
 };
 const PARTY_END = /\s+(?:on|at|via|using|through|dated|ref|reference|with|is|has|was|for|from|to)\b|[.,;:\n(]/i;
-const NOT_A_PARTY = /^(?:your|you|the|our|a\/c|account|acct|card|wallet|pkr|rs\b|\d)/i;
+const NOT_A_PARTY = /^(?:your|you|the|our|us\b|contact|a\/c|account|acct|card|wallet|pkr|rs\b|\d)/i;
+
+const REFERENCE = /\bRef(?:erence)?\s*(?:#|no\.?|number)?\s*:?\s*([A-Z0-9]{6,30})\b/gi;
 
 export function parseBankEmail({ subject, body }: { subject: string; body: string }): ParsedEmail | null {
   const text = normalize(`${subject}\n${body}`);
@@ -54,7 +73,24 @@ export function parseBankEmail({ subject, body }: { subject: string; body: strin
   const amount = findAmount(text);
   if (!type || amount === null) return null;
 
-  return { type, amount, description: findParty(text, type), accountDigits: findAccountDigits(text) };
+  return {
+    type,
+    amount,
+    description: findParty(text, type),
+    accountDigits: findAccountDigits(text),
+    reference: findReference(text),
+  };
+}
+
+/**
+ * The value of a labelled field, whether it sits on the label's line
+ * ("Beneficiary Account Title: : A.KHAN") or on the next one ("Transaction
+ * Type" / "Debit"). Labels and values may be wrapped in *asterisks*.
+ */
+function field(text: string, label: RegExp): string | null {
+  const pattern = new RegExp(String.raw`(?:^|\n)\*?(?:${label.source})\*?[ \t]*[:\-]?[ \t:]*\n?[ \t]*([^\n]+)`, "i");
+  const value = pattern.exec(text)?.[1].replace(/^[*:\s]+|[*\s]+$/g, "");
+  return value || null;
 }
 
 /** Plain text with HTML and repeated whitespace removed; line breaks kept. */
@@ -71,6 +107,11 @@ export function normalize(raw: string): string {
 }
 
 function findType(text: string): ParsedEmail["type"] | null {
+  // A stated transaction type settles it. Anything that isn't a credit —
+  // Debit, POS, Funds Transfer, ATM — is money leaving the account.
+  const stated = field(text, /Transaction\s+Type/);
+  if (stated) return /\b(?:credit|deposit|refund|reversal)\b/i.test(stated) ? "INCOME" : "EXPENSE";
+
   for (const tier of TYPE_WORDS) {
     const hits = tier
       .map(({ pattern, type }) => ({ type, index: text.search(pattern) }))
@@ -81,16 +122,37 @@ function findType(text: string): ParsedEmail["type"] | null {
   return null;
 }
 
+function toAmount(raw: string | undefined): number | null {
+  const amount = Number(raw?.replace(/,/g, ""));
+  return Number.isFinite(amount) && amount > 0 && amount <= MAX_AMOUNT ? Number(amount.toFixed(2)) : null;
+}
+
 function findAmount(text: string): number | null {
+  const labelled = toAmount(/\d[\d,]*(?:\.\d+)?/.exec(field(text, /(?:(?:Transaction|Total)\s+)?Amount/) ?? "")?.[0]);
+  if (labelled !== null) return labelled;
+
   for (const match of text.matchAll(AMOUNT)) {
     if (NOT_THE_AMOUNT.test(text.slice(Math.max(0, match.index - 30), match.index))) continue;
-    const amount = Number((match[1] ?? match[2]).replace(/,/g, ""));
-    if (Number.isFinite(amount) && amount > 0 && amount <= MAX_AMOUNT) return Number(amount.toFixed(2));
+    const amount = toAmount(match[1] ?? match[2]);
+    if (amount !== null) return amount;
+  }
+  return null;
+}
+
+function findReference(text: string): string | null {
+  for (const match of text.matchAll(REFERENCE)) {
+    // A real reference has a digit in it; "Ref: ABOVE" does not.
+    if (/\d/.test(match[1])) return match[1].toUpperCase();
   }
   return null;
 }
 
 function findParty(text: string, type: ParsedEmail["type"]): string | null {
+  for (const label of PARTY_LABELS[type]) {
+    const name = field(text, label);
+    if (name && /[a-z]/i.test(name)) return name.slice(0, 60).trim();
+  }
+
   for (const match of text.matchAll(PARTY_LEAD[type])) {
     const start = match.index + match[0].length;
     const name = text.slice(start, start + 80).split(PARTY_END)[0].trim();

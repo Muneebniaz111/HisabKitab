@@ -185,7 +185,9 @@ model PendingTransaction {
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  // The email's id (Gmail message id) — a re-sent email is ignored.
+  // What makes the email one transaction: the bank's own reference when
+  // the email has one ("bankalfalah.com:1100000001"), else the Gmail
+  // message id. A second email with the same value is ignored.
   externalId String
   status     PendingStatus @default(PENDING)
 
