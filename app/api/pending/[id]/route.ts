@@ -4,8 +4,8 @@ import { db } from "@/lib/db";
 import { getCurrentUserId } from "@/lib/session";
 import { pendingActionSchema } from "@/lib/validations/pending";
 import { InsufficientFundsError, type PrismaTx } from "@/lib/balance-guard";
-import { postIncomeOrExpense } from "@/lib/post-transaction";
-import { notifyIncomeAdded, notifyExpenseAdded } from "@/lib/email/notify";
+import { postIncomeOrExpense, postTransfer } from "@/lib/post-transaction";
+import { notifyIncomeAdded, notifyExpenseAdded, notifyTransferMade } from "@/lib/email/notify";
 import { formatDate } from "@/lib/dates";
 import { withAudit } from "@/lib/with-audit";
 
@@ -17,6 +17,7 @@ class ReviewError extends Error {
 }
 
 const ALREADY_HANDLED = "This email has already been reviewed.";
+const NO_MATCH = "That transaction can't be matched to this email.";
 
 /**
  * Takes the pending row out of the queue, or throws if it isn't the
@@ -33,8 +34,20 @@ async function claim(tx: PrismaTx, id: string, userId: string, status: "APPROVED
   return tx.pendingTransaction.findUniqueOrThrow({ where: { id } });
 }
 
-const eventFor = (body: Record<string, unknown> | null) =>
-  body?.action === "link" ? "pending.link" : body?.action === "reject" ? "pending.reject" : "pending.approve";
+/** The user's own, un-archived account — or null. */
+async function usableAccount(id: string, userId: string) {
+  const account = await db.account.findUnique({ where: { id } });
+  return account && account.userId === userId && !account.isArchived ? account : null;
+}
+
+const EVENTS: Record<string, string> = {
+  link: "pending.link",
+  reject: "pending.reject",
+  transfer: "pending.transfer",
+};
+const eventFor = (body: Record<string, unknown> | null) => EVENTS[String(body?.action)] ?? "pending.approve";
+
+const longDate = (date: Date) => formatDate(date, { day: "numeric", month: "short", year: "numeric" });
 
 export const POST = withAudit(eventFor, async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
   const { id } = await params;
@@ -55,26 +68,90 @@ export const POST = withAudit(eventFor, async (request: Request, { params }: { p
     if (input.action === "link") {
       await db.$transaction(async (tx: PrismaTx) => {
         const pending = await claim(tx, id, userId, "LINKED");
-        // Only a transaction not yet tied to an email can absorb this one.
-        const { count } = await tx.transaction.updateMany({
-          where: { id: input.transactionId, userId, externalId: null },
-          data: { externalId: pending.externalId },
+        const target = await tx.transaction.findFirst({
+          where: { id: input.transactionId, userId },
+          select: { type: true, externalId: true },
         });
-        if (count === 0) throw new ReviewError("That transaction can't be matched to this email.", 400);
+        if (!target) throw new ReviewError(NO_MATCH, 400);
+
+        if (target.type === "TRANSFER") {
+          // A transfer has two sides, each with its own bank email: it can
+          // absorb one outgoing and one incoming email, but not two of a kind.
+          const sameSide = await tx.pendingTransaction.count({
+            where: { transactionId: input.transactionId, type: pending.type, id: { not: id } },
+          });
+          if (sameSide > 0) throw new ReviewError(NO_MATCH, 400);
+          if (!target.externalId) {
+            await tx.transaction.update({ where: { id: input.transactionId }, data: { externalId: pending.externalId } });
+          }
+        } else {
+          // Only a transaction not yet tied to an email can absorb this one.
+          const { count } = await tx.transaction.updateMany({
+            where: { id: input.transactionId, userId, externalId: null },
+            data: { externalId: pending.externalId },
+          });
+          if (count === 0) throw new ReviewError(NO_MATCH, 400);
+        }
         await tx.pendingTransaction.update({ where: { id }, data: { transactionId: input.transactionId } });
       });
       return NextResponse.json({ status: "LINKED", transactionId: input.transactionId });
     }
 
+    if (input.action === "transfer") {
+      // Validated exactly as POST /api/transactions validates a hand-typed transfer.
+      const [fromAccount, toAccount] = await Promise.all([
+        usableAccount(input.fromAccountId, userId),
+        usableAccount(input.toAccountId, userId),
+      ]);
+      if (!fromAccount) return NextResponse.json({ error: "Invalid 'from' account" }, { status: 400 });
+      if (!toAccount) return NextResponse.json({ error: "Invalid 'to' account" }, { status: 400 });
+      if (input.pairedPendingId === id) return NextResponse.json({ error: NO_MATCH }, { status: 400 });
+
+      const transaction = await db.$transaction(async (tx: PrismaTx) => {
+        const pending = await claim(tx, id, userId, "APPROVED");
+        const created = await postTransfer(tx, {
+          userId,
+          amount: input.amount,
+          date: input.date,
+          description: input.description,
+          notes: input.notes,
+          fromAccountId: input.fromAccountId,
+          fromAccountName: fromAccount.name,
+          toAccountId: input.toAccountId,
+          source: "EMAIL",
+          externalId: pending.externalId,
+        });
+        await tx.pendingTransaction.update({ where: { id }, data: { transactionId: created.id } });
+
+        // The other bank's email for the same movement: settled by this
+        // transfer rather than added as a transaction of its own.
+        if (input.pairedPendingId) {
+          await claim(tx, input.pairedPendingId, userId, "LINKED");
+          await tx.pendingTransaction.update({
+            where: { id: input.pairedPendingId },
+            data: { transactionId: created.id },
+          });
+        }
+        return created;
+      });
+
+      notifyTransferMade(userId, {
+        fromAccount: fromAccount.name,
+        toAccount: toAccount.name,
+        amount: input.amount,
+        date: longDate(input.date),
+      });
+
+      return NextResponse.json({ status: "APPROVED", transaction }, { status: 201 });
+    }
+
     // Approve — validated exactly as POST /api/transactions validates a
     // hand-typed income or expense.
     const [account, category] = await Promise.all([
-      db.account.findUnique({ where: { id: input.accountId } }),
+      usableAccount(input.accountId, userId),
       db.category.findUnique({ where: { id: input.categoryId } }),
     ]);
-    if (!account || account.userId !== userId || account.isArchived) {
-      return NextResponse.json({ error: "Invalid account" }, { status: 400 });
-    }
+    if (!account) return NextResponse.json({ error: "Invalid account" }, { status: 400 });
     if (!category || category.userId !== userId || category.kind !== input.type) {
       return NextResponse.json({ error: "Invalid category for this transaction type" }, { status: 400 });
     }
@@ -103,7 +180,7 @@ export const POST = withAudit(eventFor, async (request: Request, { params }: { p
       category: category.name,
       account: account.name,
       amount: input.amount,
-      date: formatDate(input.date, { day: "numeric", month: "short", year: "numeric" }),
+      date: longDate(input.date),
     };
     if (input.type === "INCOME") notifyIncomeAdded(userId, details);
     else notifyExpenseAdded(userId, details);

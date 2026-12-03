@@ -3,11 +3,11 @@ import { db } from "@/lib/db";
 import { getCurrentUserId } from "@/lib/session";
 import { createTransactionSchema } from "@/lib/validations/transaction";
 import { buildTransactionWhere } from "@/lib/transaction-query";
-import { decrementBalanceOrThrow, InsufficientFundsError, type PrismaTx } from "@/lib/balance-guard";
+import { InsufficientFundsError, type PrismaTx } from "@/lib/balance-guard";
 import { notifyIncomeAdded, notifyExpenseAdded, notifyTransferMade } from "@/lib/email/notify";
 import { formatDate } from "@/lib/dates";
 import { withAudit } from "@/lib/with-audit";
-import { postIncomeOrExpense } from "@/lib/post-transaction";
+import { postIncomeOrExpense, postTransfer } from "@/lib/post-transaction";
 
 export async function GET(request: Request) {
   const userId = await getCurrentUserId();
@@ -59,29 +59,13 @@ export const POST = withAudit((body) => (body?.type === "TRANSFER" ? "transfer.c
     }
 
     try {
-      // Interactive transaction, not the array form: decrementBalanceOrThrow
-      // needs to run its guarded UPDATE inside the same transaction as the
-      // transaction row and the credit leg, so an insufficient-funds
-      // rejection rolls back all three together — see lib/balance-guard.ts.
-      const transaction = await db.$transaction(async (tx: PrismaTx) => {
-        await decrementBalanceOrThrow(tx, input.fromAccountId, fromAccount.name, input.amount);
-        await tx.account.update({
-          where: { id: input.toAccountId },
-          data: { currentBalance: { increment: input.amount } },
-        });
-        return tx.transaction.create({
-          data: {
-            userId,
-            type: "TRANSFER",
-            amount: input.amount,
-            date: input.date,
-            description: input.description,
-            notes: input.notes,
-            fromAccountId: input.fromAccountId,
-            toAccountId: input.toAccountId,
-          },
-        });
-      });
+      // Interactive transaction, not the array form: postTransfer's guarded
+      // debit has to run inside the same transaction as the credit leg and
+      // the transaction row, so an insufficient-funds rejection rolls back
+      // all three together — see lib/balance-guard.ts.
+      const transaction = await db.$transaction((tx: PrismaTx) =>
+        postTransfer(tx, { ...input, userId, fromAccountName: fromAccount.name })
+      );
 
       notifyTransferMade(userId, {
         fromAccount: fromAccount.name,

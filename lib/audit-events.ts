@@ -28,6 +28,7 @@ export const AUDIT_EVENTS = [
   "inbound.token_create",
   "inbound.token_revoke",
   "pending.approve",
+  "pending.transfer",
   "pending.link",
   "pending.reject",
   "auth.sign_in",
