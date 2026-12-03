@@ -5,6 +5,7 @@ import { getAccounts } from "@/lib/accounts";
 import { ensureDefaultCategories } from "@/lib/categories";
 import { getPendingForReview } from "@/lib/pending";
 import { PendingList } from "@/components/review/pending-list";
+import { AutoRefresh } from "@/components/review/auto-refresh";
 
 // The queue changes whenever an email arrives or one is approved.
 export const dynamic = "force-dynamic";
@@ -24,6 +25,7 @@ export default async function ReviewPage() {
 
   return (
     <>
+      <AutoRefresh intervalMs={60_000} />
       <PageHeader eyebrow="From your bank emails" title="Review" />
       <PendingList
         rows={rows}
