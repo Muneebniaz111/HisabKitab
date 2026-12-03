@@ -26,6 +26,11 @@ export type ParsedEmail = {
    * the reference is what shows they are one transaction.
    */
   reference: string | null;
+  /**
+   * When the bank says the transaction happened, if the email states a
+   * date and time. Bank alerts print Pakistan time.
+   */
+  occurredAt: Date | null;
 };
 
 // OTPs and failed attempts mention an amount but move no money.
@@ -84,7 +89,36 @@ export function parseBankEmail({ subject, body }: { subject: string; body: strin
     description: findParty(text, type),
     accountDigits: findAccountDigits(text),
     reference: findReference(text),
+    occurredAt: findOccurredAt(text),
   };
+}
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const CLOCK = String.raw`(\d{1,2}):(\d{2})(?::\d{2})?\s*([AP]M)?`;
+// "Tuesday, December 01, 2026 | 4:49 PM" (Bank Alfalah)
+const LONG_STAMP = new RegExp(String.raw`\b([A-Za-z]{3,9})\s+(\d{1,2}),\s*(\d{4})\s*\|\s*${CLOCK}`, "i");
+// "03-Dec-2026" (Meezan's Transaction Date)
+const SHORT_DATE = /\b(\d{1,2})[-\s/]([A-Za-z]{3,9})[-\s/](\d{4})\b/;
+
+/** A Pakistan wall-clock time (UTC+5 all year) as an instant; null if the parts aren't a real time. */
+function pakistanTime(year: string, month: string, day: string, hour: string, minute: string, meridiem?: string) {
+  const monthIndex = MONTHS.indexOf(month.slice(0, 3).toLowerCase());
+  let h = Number(hour);
+  if (meridiem) h = (h % 12) + (meridiem.toUpperCase() === "PM" ? 12 : 0);
+  if (monthIndex < 0 || h > 23 || Number(minute) > 59 || Number(day) < 1 || Number(day) > 31) return null;
+
+  const pad = (n: number | string) => String(n).padStart(2, "0");
+  const instant = new Date(`${year}-${pad(monthIndex + 1)}-${pad(day)}T${pad(h)}:${pad(minute)}:00+05:00`);
+  return Number.isNaN(instant.getTime()) ? null : instant;
+}
+
+function findOccurredAt(text: string): Date | null {
+  const long = LONG_STAMP.exec(text);
+  if (long) return pakistanTime(long[3], long[1], long[2], long[4], long[5], long[6]);
+
+  const date = SHORT_DATE.exec(field(text, /Transaction\s+Date/) ?? "");
+  const time = new RegExp(CLOCK, "i").exec(field(text, /Transaction\s+Time/) ?? "");
+  return date && time ? pakistanTime(date[3], date[2], date[1], time[1], time[2], time[3]) : null;
 }
 
 /**

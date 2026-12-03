@@ -200,6 +200,11 @@ model PendingTransaction {
   accountId   String?
   account     Account?        @relation(fields: [accountId], references: [id], onDelete: SetNull)
 
+  // The moment the bank says the transaction happened, when the email
+  // states one. The two banks' alerts for one transfer carry times a
+  // minute or two apart — that is how they are recognised as a pair.
+  occurredAt DateTime?
+
   // Shown on the review screen so the user can see what the email said.
   sender  String
   subject String

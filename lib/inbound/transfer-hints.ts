@@ -5,12 +5,39 @@
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-type PairCandidate = { id: string; type: string; amount: number; date: Date; accountId: string | null };
+// Each bank stamps a transfer with its own clock: the two alerts for one
+// transfer are usually a minute or two apart, never hours.
+export const SAME_MOMENT_MS = 15 * 60 * 1000;
+
+/** True when both times are known and close enough to be one transaction. */
+export function sameMoment(a: Date | null, b: Date | null): boolean {
+  return !!a && !!b && Math.abs(a.getTime() - b.getTime()) <= SAME_MOMENT_MS;
+}
+
+type PairCandidate = {
+  id: string;
+  type: string;
+  amount: number;
+  date: Date;
+  accountId: string | null;
+  occurredAt: Date | null;
+};
+
+/**
+ * Whether two emails are close enough in time to be one transfer. When
+ * both state a transaction time, that decides it; otherwise all there is
+ * to go on is the day, so adjacent days are allowed.
+ */
+function closeInTime(a: PairCandidate, b: PairCandidate): boolean {
+  if (a.occurredAt && b.occurredAt) return sameMoment(a.occurredAt, b.occurredAt);
+  return Math.abs(a.date.getTime() - b.date.getTime()) <= DAY_MS;
+}
 
 /**
  * Pending emails that look like the two halves of one transfer: the same
- * amount leaving one of the user's accounts and arriving in another within
- * a day. Returned as id → partner id, both ways; each email pairs at most once.
+ * amount leaving one of the user's accounts and arriving in another at
+ * about the same time. Returned as id → partner id, both ways; each email
+ * pairs at most once.
  */
 export function pairTransfers(rows: PairCandidate[]): Map<string, string> {
   const pairs = new Map<string, string>();
@@ -23,7 +50,7 @@ export function pairTransfers(rows: PairCandidate[]): Map<string, string> {
         r.accountId !== null &&
         r.accountId !== out.accountId &&
         r.amount === out.amount &&
-        Math.abs(r.date.getTime() - out.date.getTime()) <= DAY_MS
+        closeInTime(out, r)
     );
     if (into) {
       pairs.set(out.id, into.id);

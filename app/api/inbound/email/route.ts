@@ -6,11 +6,16 @@ import { auditRequest, logAudit } from "@/lib/audit";
 import { todayISO } from "@/lib/dates";
 import { hashInboundToken } from "@/lib/inbound/token";
 import { matchAccount, normalize, parseBankEmail } from "@/lib/inbound/parse-email";
+import { findRecordedTransfer } from "@/lib/inbound/recorded-transfer";
 
 /**
  * Receives one bank alert email from the user's Gmail script (see the
  * script in Settings → Bank email import) and files it as a pending
  * transaction for them to review. Nothing here touches a balance.
+ *
+ * One kind of email is not queued: the second bank's alert for a transfer
+ * the user has already recorded. It is stored as already matched to that
+ * transfer (see lib/inbound/recorded-transfer.ts).
  *
  * There is no session: proxy.ts skips this path, and the caller is
  * identified by the per-user token in the Authorization header.
@@ -61,19 +66,33 @@ export async function POST(request: Request) {
     select: { id: true, name: true, lastFourDigits: true },
   });
 
-  // A missing or far-future date falls back to now. Stored like every
-  // transaction date: UTC midnight of the Pakistan calendar day.
+  // When the email arrived; a missing or far-future value falls back to now.
   const received = email.receivedAt && email.receivedAt.getTime() < Date.now() + DAY_MS ? email.receivedAt : new Date();
+
+  // The bank's own transaction time, if it isn't nonsense (in the future).
+  const occurredAt =
+    reading.occurredAt && reading.occurredAt.getTime() < Date.now() + DAY_MS ? reading.occurredAt : null;
+  // The day the bank says it happened, else the day the email arrived.
+  // Stored like every transaction date: UTC midnight of the Pakistan day.
+  const date = new Date(todayISO(occurredAt ?? received));
+  const accountId = matchAccount(accounts, { ...reading, sender: email.from, subject: email.subject });
+
+  // The second half of a transfer the user has already recorded skips the
+  // queue: it is filed against that transfer and no balance moves.
+  const transferId = await findRecordedTransfer(user.id, { ...reading, occurredAt, date, accountId }, accounts);
 
   try {
     const pending = await db.pendingTransaction.create({
       data: {
         ...key,
+        status: transferId ? "LINKED" : "PENDING",
+        transactionId: transferId,
         type: reading.type,
         amount: reading.amount,
-        date: new Date(todayISO(received)),
+        date,
+        occurredAt,
         description: reading.description?.slice(0, 120),
-        accountId: matchAccount(accounts, { ...reading, sender: email.from, subject: email.subject }),
+        accountId,
         sender: email.from.slice(0, 320),
         subject: email.subject.slice(0, 300),
         snippet: normalize(email.body).slice(0, SNIPPET_LENGTH),
@@ -81,7 +100,9 @@ export async function POST(request: Request) {
       select: { id: true },
     });
 
-    const result = { status: "pending", id: pending.id };
+    const result = transferId
+      ? { status: "linked", id: pending.id, transactionId: transferId }
+      : { status: "pending", id: pending.id };
     const requestInfo = auditRequest(request.method, request.url, request.headers);
     after(() => logAudit(user.id, "inbound.email", 201, result, requestInfo));
     return NextResponse.json(result, { status: 201 });

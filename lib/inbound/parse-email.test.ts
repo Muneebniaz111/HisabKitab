@@ -17,6 +17,7 @@ describe("parseBankEmail", () => {
       description: "FOODPANDA KARACHI",
       accountDigits: ["4321"],
       reference: null,
+      occurredAt: null,
     });
   });
 
@@ -31,6 +32,7 @@ describe("parseBankEmail", () => {
       description: "ACME PVT LTD",
       accountDigits: ["7788"],
       reference: null,
+      occurredAt: null,
     });
   });
 
@@ -107,6 +109,8 @@ describe("parseBankEmail — Meezan sentence alerts", () => {
       description: "A.KHAN",
       accountDigits: ["4321"],
       reference: null,
+      // 29-Nov-2026 14:26 in Pakistan
+      occurredAt: new Date("2026-11-29T09:26:00Z"),
     });
   });
 
@@ -129,6 +133,8 @@ describe("parseBankEmail — Meezan sentence alerts", () => {
       description: "OTHERBANK-xxx9876",
       accountDigits: ["4321", "9876"],
       reference: null,
+      // 03-Dec-2026 10:53 in Pakistan
+      occurredAt: new Date("2026-12-03T05:53:00Z"),
     });
   });
 
@@ -173,7 +179,19 @@ describe("parseBankEmail — Bank Alfalah form alerts", () => {
       description: null,
       accountDigits: ["4321"],
       reference: "1100000001",
+      // Tuesday, December 01, 2026 | 4:49 PM in Pakistan
+      occurredAt: new Date("2026-12-01T11:49:00Z"),
     });
+  });
+
+  it("reads midnight and noon on the 12-hour clock", () => {
+    const at = (clock: string) =>
+      parseBankEmail({
+        subject: "",
+        body: `Tuesday, December 01, 2026 | ${clock}\nTransaction Type\nDebit\n*Amount*\n*PKR 5.00/-*`,
+      })?.occurredAt?.toISOString();
+    expect(at("12:05 AM")).toBe("2026-11-30T19:05:00.000Z");
+    expect(at("12:05 PM")).toBe("2026-12-01T07:05:00.000Z");
   });
 
   it("reads a credit as income despite 'Purpose of Payment' above it", () => {
