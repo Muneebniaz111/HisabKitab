@@ -12,7 +12,7 @@ import { apiErrorMessage } from "@/lib/utils";
  * labels a thread once every email in it was accepted — so an email that
  * fails to send is simply tried again on the next run.
  */
-function gmailScript(webhookUrl: string, token: string) {
+function gmailScript(webhookUrl: string, token: string, connectedAt: number) {
   return `// Hisab-Kitab — sends your bank's alert emails to your ledger for review.
 const WEBHOOK_URL = '${webhookUrl}';
 const TOKEN = '${token}';
@@ -20,11 +20,15 @@ const TOKEN = '${token}';
 // The addresses your bank / wallet alert emails come from.
 const SENDERS = ['alerts@your-bank.com'];
 
+// Only emails that arrive after this moment are sent (the time you
+// connected, in Unix seconds) — your older transactions are left alone.
+const SINCE = ${connectedAt};
+
 const LABEL = 'HisabKitab';
 
 function syncBankEmails() {
   const label = GmailApp.getUserLabelByName(LABEL) || GmailApp.createLabel(LABEL);
-  const query = 'from:(' + SENDERS.join(' OR ') + ') newer_than:7d -label:' + LABEL;
+  const query = 'from:(' + SENDERS.join(' OR ') + ') after:' + SINCE + ' -label:' + LABEL;
 
   GmailApp.search(query, 0, 30).forEach(function (thread) {
     let allAccepted = true;
@@ -57,7 +61,9 @@ function syncBankEmails() {
 
 export function InboundEmailSetup({ connected }: { connected: boolean }) {
   const router = useRouter();
-  const [token, setToken] = React.useState<string | null>(null);
+  // The new token, with the moment it was issued — the script's cut-off.
+  const [issued, setIssued] = React.useState<{ token: string; at: number } | null>(null);
+  const token = issued?.token ?? null;
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [copied, setCopied] = React.useState(false);
@@ -72,7 +78,7 @@ export function InboundEmailSetup({ connected }: { connected: boolean }) {
         setError(apiErrorMessage(body, "Something went wrong. Try again."));
         return;
       }
-      setToken(method === "POST" ? body.token : null);
+      setIssued(method === "POST" ? { token: body.token, at: Math.floor(Date.now() / 1000) } : null);
       router.refresh();
     } catch {
       setError("Couldn't reach the server. Check your connection and try again.");
@@ -92,7 +98,7 @@ export function InboundEmailSetup({ connected }: { connected: boolean }) {
     if (confirm("Turn off bank email import? The script's token will stop working.")) call("DELETE");
   }
 
-  const script = token ? gmailScript(`${window.location.origin}/api/inbound/email`, token) : "";
+  const script = issued ? gmailScript(`${window.location.origin}/api/inbound/email`, issued.token, issued.at) : "";
 
   async function copyScript() {
     await navigator.clipboard.writeText(script);
